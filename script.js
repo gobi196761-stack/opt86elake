@@ -408,12 +408,6 @@ window.fetchAndDisplayGroups = async function () {
 
   if (isAdmin) {
     addButtons();
-  } else if (currentUserData && currentUserData.rooli !== "vierailija") {
-    const sendPhotoBtn = document.createElement("button");
-    sendPhotoBtn.textContent = "📷 Send a photo of the results";
-    sendPhotoBtn.onclick = () => sendResultsPhoto(sendPhotoBtn);
-    sendPhotoBtn.style.background = "#16a085";
-    container.appendChild(sendPhotoBtn);
   }
 };
 
@@ -498,8 +492,15 @@ function addButtons() {
   btnDiv.appendChild(pdfBtn);
   btnDiv.appendChild(photoBtn);
 
+  const sendPhotoBtn = document.createElement("button");
+  sendPhotoBtn.textContent = "📷 Send a photo of the results";
+  sendPhotoBtn.onclick = () => sendResultsPhoto(sendPhotoBtn);
+  sendPhotoBtn.style.background = "#16a085";
+  sendPhotoBtn.style.marginRight = "10px";
+  btnDiv.appendChild(sendPhotoBtn);
+
   const savedPhotosBtn = document.createElement("button");
-  savedPhotosBtn.textContent = "🖼️ Photos sent by players";
+  savedPhotosBtn.textContent = "🖼️ Sent photos";
   savedPhotosBtn.onclick = openSavedPhotos;
   savedPhotosBtn.style.background = "#16a085";
   savedPhotosBtn.style.marginRight = "10px";
@@ -947,8 +948,8 @@ window.downloadGroupSheetsPdf = async function(btn) {
   }
 };
 
-// TULOKSET KUVASTA: pelaaja kuvaa ilmoitustaululla olevat ryhmälomakkeet ja lähettää kuvan
-// (api/photos), jolloin ylläpitäjät saavat push-ilmoituksen. Ylläpitäjä avaa kuvan, palvelin lukee
+// TULOKSET KUVASTA: ylläpitäjä kuvaa ilmoitustaululla olevat ryhmälomakkeet ja lähettää kuvan
+// (api/photos), jolloin muut ylläpitäjät saavat push-ilmoituksen. Ylläpitäjä avaa kuvan, palvelin lukee
 // käsin kirjoitetut tulokset (api/read-sheet) ja ne verrataan tulostaulukkoon ennen tallennusta.
 // Ylläpitäjä voi myös kuvata ja analysoida suoraan.
 async function apiCall(path, { method = "GET", body } = {}) {
@@ -997,7 +998,7 @@ function photoOverlay(id) {
   return { overlay, panel };
 }
 
-// Pelaaja: kuva tuloksista ylläpitäjälle
+// Ylläpitäjä: kuva tuloksista talteen, muille ylläpitäjille ilmoitus
 window.sendResultsPhoto = function(btn) {
   pickPhoto(async file => {
     const label = btn?.textContent;
@@ -1019,10 +1020,10 @@ window.readResultsFromPhoto = function() {
   pickPhoto(file => showPhotoResults({ file }));
 };
 
-// Ylläpitäjä: pelaajien lähettämät, käsittelemättömät kuvat
+// Ylläpitäjä: lähetetyt, käsittelemättömät kuvat
 window.openSavedPhotos = async function() {
   const { overlay, panel } = photoOverlay("saved-photos");
-  panel.innerHTML = `<h3 style="margin-top:0;">Photos sent by players</h3><p id="saved-status" style="color:#7f8c8d;">Loading…</p><ul id="saved-list" style="padding-left:0; list-style:none;"></ul>
+  panel.innerHTML = `<h3 style="margin-top:0;">Sent photos</h3><p id="saved-status" style="color:#7f8c8d;">Loading…</p><ul id="saved-list" style="padding-left:0; list-style:none;"></ul>
     <div style="text-align:right;"><button type="button" id="saved-close" style="background:#95a5a6;">Close</button></div>`;
   panel.querySelector("#saved-close").onclick = () => overlay.remove();
   try {

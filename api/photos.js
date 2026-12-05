@@ -1,8 +1,8 @@
 // Vercel Serverless Function: photos
-// Tulospöytäkirjojen kuvat: kirjautunut pelaaja lähettää kuvan, se tallennetaan tietokantaan
-// ja ylläpitäjät saavat push-ilmoituksen. Ylläpitäjä avaa kuvan, analysoi sen (api/read-sheet)
+// Tulospöytäkirjojen kuvat: ylläpitäjä lähettää kuvan, se tallennetaan tietokantaan
+// ja muut ylläpitäjät saavat push-ilmoituksen. Ylläpitäjä avaa kuvan, analysoi sen (api/read-sheet)
 // ja merkitsee käsitellyksi.
-//   POST { action: "upload", image, mediaType }  kirjautunut pelaaja (ei vierailija)
+//   POST { action: "upload", image, mediaType }  ylläpitäjä
 //   GET                                          ylläpitäjä: käsittelemättömät kuvat (ilman kuvadataa)
 //   GET ?id=<kuva>                               ylläpitäjä: yksi kuva kuvadatoineen
 //   POST { action: "done" | "delete", id }       ylläpitäjä: käsitelty (kuvadata poistetaan) / poista
@@ -24,10 +24,9 @@ export async function photos({ db, auth, sendPush, idToken, method, query = {}, 
   } catch {
     return { status: 401, data: { error: "Invalid ID token" } };
   }
-  if (user.firebase && user.firebase.sign_in_provider === "anonymous") {
-    return { status: 403, data: { error: "Visitors cannot send photos" } };
+  if ((await db.ref(`Config/AdminUids/${user.uid}`).get()).val() !== true) {
+    return { status: 403, data: { error: "Administrators only" } };
   }
-  const isAdmin = (await db.ref(`Config/AdminUids/${user.uid}`).get()).val() === true;
 
   if (method === "POST" && body.action === "upload") {
     const { image, mediaType } = body;
@@ -54,8 +53,6 @@ export async function photos({ db, auth, sendPush, idToken, method, query = {}, 
     });
     return { status: 200, data: { id: ref.key, notified: result.sent } };
   }
-
-  if (!isAdmin) return { status: 403, data: { error: "Administrators only" } };
 
   if (method === "GET" && !query.id) {
     const all = (await db.ref("Photos").get()).val() || {};
