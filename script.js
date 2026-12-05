@@ -408,6 +408,12 @@ window.fetchAndDisplayGroups = async function () {
 
   if (isAdmin) {
     addButtons();
+  } else if (currentUserData && currentUserData.rooli !== "vierailija") {
+    const sendPhotoBtn = document.createElement("button");
+    sendPhotoBtn.textContent = "📷 Send a photo of the results";
+    sendPhotoBtn.onclick = () => sendResultsPhoto(sendPhotoBtn);
+    sendPhotoBtn.style.background = "#16a085";
+    container.appendChild(sendPhotoBtn);
   }
 };
 
@@ -491,6 +497,13 @@ function addButtons() {
   btnDiv.appendChild(printBtn);
   btnDiv.appendChild(pdfBtn);
   btnDiv.appendChild(photoBtn);
+
+  const savedPhotosBtn = document.createElement("button");
+  savedPhotosBtn.textContent = "🖼️ Photos sent by players";
+  savedPhotosBtn.onclick = openSavedPhotos;
+  savedPhotosBtn.style.background = "#16a085";
+  savedPhotosBtn.style.marginRight = "10px";
+  btnDiv.appendChild(savedPhotosBtn);
   btnDiv.appendChild(usersBtn);
 
   const migrateBtn = document.createElement("button");
@@ -934,16 +947,30 @@ window.downloadGroupSheetsPdf = async function(btn) {
   }
 };
 
-// TULOKSET KUVASTA: ylläpitäjä kuvaa ilmoitustaululla olevat ryhmälomakkeet, palvelin lukee
+// TULOKSET KUVASTA: pelaaja kuvaa ilmoitustaululla olevat ryhmälomakkeet ja lähettää kuvan
+// (api/photos), jolloin ylläpitäjät saavat push-ilmoituksen. Ylläpitäjä avaa kuvan, palvelin lukee
 // käsin kirjoitetut tulokset (api/read-sheet) ja ne verrataan tulostaulukkoon ennen tallennusta.
-window.readResultsFromPhoto = function() {
+// Ylläpitäjä voi myös kuvata ja analysoida suoraan.
+async function apiCall(path, { method = "GET", body } = {}) {
+  const token = await auth.currentUser.getIdToken();
+  const res = await fetch(path, {
+    method,
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const result = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(result.error || `The server returned an error ${res.status}`);
+  return result;
+}
+
+function pickPhoto(onPhoto) {
   const input = document.createElement("input");
   input.type = "file";
   input.accept = "image/*";
   input.setAttribute("capture", "environment");   // puhelimessa avautuu suoraan kamera
-  input.onchange = () => { if (input.files[0]) showPhotoResults(input.files[0]); };
+  input.onchange = () => { if (input.files[0]) onPhoto(input.files[0]); };
   input.click();
-};
+}
 
 // Kuva pienennetään (pitkä sivu enintään 2000 px) ja lähetetään JPEG-muodossa
 async function photoAsJpeg(file) {
@@ -956,46 +983,136 @@ async function photoAsJpeg(file) {
   return canvas.toDataURL("image/jpeg", 0.85).split(",")[1];
 }
 
-async function showPhotoResults(file) {
+const formatPhotoTime = aika => new Date(aika).toLocaleString(document.documentElement.lang === "en" ? "en-GB" : "fi-FI",
+  { weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Helsinki" });
+
+function photoOverlay(id) {
   const overlay = document.createElement("div");
-  overlay.id = "photo-results";
+  overlay.id = id;
   overlay.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:2000; overflow-y:auto; padding:16px; box-sizing:border-box;";
   const panel = document.createElement("div");
   panel.style.cssText = "background:white; padding:20px; border-radius:8px; max-width:720px; margin:0 auto;";
   overlay.appendChild(panel);
-  const photoUrl = URL.createObjectURL(file);
-  const close = () => { overlay.remove(); URL.revokeObjectURL(photoUrl); };
+  document.body.appendChild(overlay);
+  return { overlay, panel };
+}
+
+// Pelaaja: kuva tuloksista ylläpitäjälle
+window.sendResultsPhoto = function(btn) {
+  pickPhoto(async file => {
+    const label = btn?.textContent;
+    if (btn) { btn.disabled = true; btn.textContent = "Sending photo..."; }
+    try {
+      const image = await photoAsJpeg(file);
+      await apiCall("/api/photos", { method: "POST", body: { action: "upload", image, mediaType: "image/jpeg" } });
+      alert("Photo sent. The administrator has been notified and will update the results.");
+    } catch (e) {
+      alert("Could not send the photo: " + e.message);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = label; }
+    }
+  });
+};
+
+// Ylläpitäjä: kuvaa ja analysoi heti
+window.readResultsFromPhoto = function() {
+  pickPhoto(file => showPhotoResults({ file }));
+};
+
+// Ylläpitäjä: pelaajien lähettämät, käsittelemättömät kuvat
+window.openSavedPhotos = async function() {
+  const { overlay, panel } = photoOverlay("saved-photos");
+  panel.innerHTML = `<h3 style="margin-top:0;">Photos sent by players</h3><p id="saved-status" style="color:#7f8c8d;">Loading…</p><ul id="saved-list" style="padding-left:0; list-style:none;"></ul>
+    <div style="text-align:right;"><button type="button" id="saved-close" style="background:#95a5a6;">Close</button></div>`;
+  panel.querySelector("#saved-close").onclick = () => overlay.remove();
+  try {
+    const { photos } = await apiCall("/api/photos");
+    const status = panel.querySelector("#saved-status");
+    status.textContent = photos.length ? `Photos waiting: ${photos.length}` : "No new photos.";
+    const list = panel.querySelector("#saved-list");
+    photos.forEach(p => {
+      const li = document.createElement("li");
+      const open = document.createElement("button");
+      open.type = "button";
+      open.style.cssText = "width:100%; text-align:left; margin-bottom:8px; background:#16a085;";
+      open.textContent = `📷 ${p.nimi} · ${formatPhotoTime(p.aika)}`;
+      open.onclick = () => { overlay.remove(); showPhotoResults({ photoId: p.id }); };
+      li.appendChild(open);
+      list.appendChild(li);
+    });
+  } catch (e) {
+    panel.querySelector("#saved-status").textContent = "Could not load the photos: " + e.message;
+  }
+};
+
+// Kuva näytetään; suoraan kuvatun kuvan tulokset luetaan heti, tallennettu kuva analysoidaan napista
+async function showPhotoResults({ file, photoId }) {
+  const { overlay, panel } = photoOverlay("photo-results");
+  const photoUrl = file ? URL.createObjectURL(file) : "";
+  const close = () => { overlay.remove(); if (photoUrl) URL.revokeObjectURL(photoUrl); };
 
   panel.innerHTML = `<h3 style="margin-top:0;">Results from the photo</h3>
-    <img src="${photoUrl}" alt="" style="width:100%; max-height:50vh; object-fit:contain; border:1px solid #ccc; border-radius:4px; background:#f5f5f5;">
-    <p id="photo-status" style="color:#7f8c8d;">Reading results from the photo…</p>
+    <img id="photo-img" src="${photoUrl}" alt="" style="width:100%; max-height:50vh; object-fit:contain; border:1px solid #ccc; border-radius:4px; background:#f5f5f5;">
+    <p id="photo-status" style="color:#7f8c8d;"></p>
     <div id="photo-review"></div>
-    <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:15px;">
+    <div style="display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap; margin-top:15px;">
       <button type="button" id="photo-cancel" style="background:#95a5a6;">Cancel</button>
-      <button type="button" id="photo-save" style="background:#27ae60;" disabled>Save selected</button>
+      <button type="button" id="photo-delete" class="hidden" style="background:#c0392b;">Delete photo</button>
+      <button type="button" id="photo-analyze" class="hidden" style="background:#16a085;">Analyze photo and update results</button>
+      <button type="button" id="photo-save" class="hidden" style="background:#27ae60;">Save selected</button>
     </div>`;
-  document.body.appendChild(overlay);
   panel.querySelector("#photo-cancel").onclick = close;
   const status = panel.querySelector("#photo-status");
+  const fail = (prefix, e) => { status.textContent = prefix + e.message; status.style.color = "#c0392b"; };
 
-  let comparison;
-  try {
-    const image = await photoAsJpeg(file);
-    const token = await auth.currentUser.getIdToken();
-    const res = await fetch("/api/read-sheet", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ image, mediaType: "image/jpeg" }),
-    });
-    const result = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(result.error || `The server returned an error ${res.status}`);
-    comparison = compareSheetResults(await fetchGroups(), result.sheets);
-  } catch (e) {
-    status.textContent = "Could not read the photo: " + e.message;
-    status.style.color = "#c0392b";
-    return;
+  const analyze = async body => {
+    status.textContent = "Reading results from the photo…";
+    status.style.color = "#7f8c8d";
+    try {
+      const result = await apiCall("/api/read-sheet", { method: "POST", body });
+      const comparison = compareSheetResults(await fetchGroups(), result.sheets);
+      // Tallennettu kuva merkitään käsitellyksi, kun tulokset on tallennettu
+      renderPhotoReview(panel, comparison, async () => {
+        if (photoId) await apiCall("/api/photos", { method: "POST", body: { action: "done", id: photoId } }).catch(() => {});
+        close();
+      });
+    } catch (e) {
+      fail("Could not read the photo: ", e);
+    }
+  };
+
+  if (file) {
+    try {
+      return analyze({ image: await photoAsJpeg(file), mediaType: "image/jpeg" });
+    } catch (e) {
+      return fail("Could not read the photo: ", e);
+    }
   }
-  renderPhotoReview(panel, comparison, close);
+
+  status.textContent = "Loading…";
+  try {
+    const photo = await apiCall(`/api/photos?id=${encodeURIComponent(photoId)}`);
+    panel.querySelector("#photo-img").src = `data:${photo.mediaType};base64,${photo.image}`;
+    status.textContent = `Sent by ${photo.nimi}, ${formatPhotoTime(photo.aika)}`;
+  } catch (e) {
+    return fail("Could not load the photo: ", e);
+  }
+  const analyzeBtn = panel.querySelector("#photo-analyze");
+  analyzeBtn.classList.remove("hidden");
+  analyzeBtn.onclick = () => { analyzeBtn.classList.add("hidden"); analyze({ photoId }); };
+  const deleteBtn = panel.querySelector("#photo-delete");
+  deleteBtn.classList.remove("hidden");
+  deleteBtn.onclick = async () => {
+    if (!confirm("Delete this photo?")) return;
+    await apiCall("/api/photos", { method: "POST", body: { action: "delete", id: photoId } }).catch(e => alert("Error: " + e.message));
+    close();
+  };
+}
+
+// Ilmoituksen linkki (dashboard.html?photo=<id>) avaa kuvan ylläpitäjälle
+function openPhotoFromUrl(url = location.href) {
+  const id = new URL(url, location.href).searchParams.get("photo");
+  if (id && isAdmin) showPhotoResults({ photoId: id });
 }
 
 function renderPhotoReview(panel, { rows, warnings, unclear }, close) {
@@ -1078,7 +1195,8 @@ function renderPhotoReview(panel, { rows, warnings, unclear }, close) {
   }
 
   const saveBtn = panel.querySelector("#photo-save");
-  saveBtn.disabled = choices.length === 0;
+  saveBtn.classList.remove("hidden");   // myös ilman valintoja: tallennettu kuva merkitään käsitellyksi
+  panel.querySelector("#photo-delete").classList.add("hidden");
   saveBtn.onclick = async () => {
     const selected = choices.filter(c => c.selected()).map(c => c.row);
     if (selected.length) {
@@ -1089,7 +1207,7 @@ function renderPhotoReview(panel, { rows, warnings, unclear }, close) {
         return;
       }
     }
-    close();
+    await close();
     fetchAndDisplayGroups();
   };
 }
@@ -1433,6 +1551,11 @@ window.onload = async function () {
       initChat({ db, auth, user: () => currentUserData, isAdmin: () => isAdmin });
       await fetchAndDisplayGroups();
       openChatFromUrl();   // ilmoituksen linkki: dashboard.html?chat=<ryhmä>
+      openPhotoFromUrl();  // ilmoituksen linkki: dashboard.html?photo=<kuva>
+      // Avoimeen sovellukseen ilmoituksen klikkaus tulee viestinä (sw.js)
+      navigator.serviceWorker?.addEventListener("message", e => {
+        if (e.data && e.data.type === "open-chat") openPhotoFromUrl(e.data.url);
+      });
     }
   }
 };
