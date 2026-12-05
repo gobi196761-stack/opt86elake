@@ -34,8 +34,8 @@ const image = "aGVsbG8=";
 function setup() {
   const db = fakeDb({
     Config: { AdminUids: { admin: true, admin2: true } },
-    Users: { player: { nimi: "Ukkola Jorma" } },
-    PushSubs: { admin: { s1: { endpoint: "https://push/a", p256dh: "k", auth: "a" } }, player: { s2: { endpoint: "https://push/p" } } },
+    Users: { admin2: { nimi: "Ukkola Jorma" } },
+    PushSubs: { admin: { s1: { endpoint: "https://push/a", p256dh: "k", auth: "a" } }, admin2: { s2: { endpoint: "https://push/b" } }, player: { s3: { endpoint: "https://push/p" } } },
   });
   const pushes = [];
   const sendPush = async (sub, payload) => { pushes.push({ endpoint: sub.endpoint, payload: JSON.parse(payload) }); };
@@ -43,14 +43,15 @@ function setup() {
   return { db, pushes, call };
 }
 
-test("photos: pelaaja lähettää kuvan, se tallennetaan ja ylläpitäjät saavat ilmoituksen", async () => {
+test("photos: ylläpitäjä lähettää kuvan, se tallennetaan ja muut ylläpitäjät saavat ilmoituksen", async () => {
   const { db, pushes, call } = setup();
-  const res = await call("player", "POST", { body: { action: "upload", image, mediaType: "image/jpeg" } });
+  assert.equal((await call("player", "POST", { body: { action: "upload", image, mediaType: "image/jpeg" } })).status, 403);
+  const res = await call("admin2", "POST", { body: { action: "upload", image, mediaType: "image/jpeg" } });
   assert.equal(res.status, 200);
   const id = res.data.id;
-  assert.deepEqual(db.state.Photos[id], { uid: "player", nimi: "Ukkola Jorma", aika: 1000, status: "new" });
+  assert.deepEqual(db.state.Photos[id], { uid: "admin2", nimi: "Ukkola Jorma", aika: 1000, status: "new" });
   assert.deepEqual(db.state.PhotoImages[id], { image, mediaType: "image/jpeg" });
-  // Vain ylläpitäjien tilauksiin (admin2:lla ei tilausta), ei lähettäjälle
+  // Vain muiden ylläpitäjien tilauksiin, ei lähettäjälle eikä pelaajille
   assert.deepEqual(pushes.map(p => p.endpoint), ["https://push/a"]);
   assert.equal(pushes[0].payload.url, `/dashboard.html?photo=${id}`);
   assert.match(pushes[0].payload.body, /Ukkola Jorma/);
@@ -58,7 +59,7 @@ test("photos: pelaaja lähettää kuvan, se tallennetaan ja ylläpitäjät saava
 
 test("photos: ylläpitäjä listaa, avaa ja merkitsee käsitellyksi; read-sheet lukee tallennetun kuvan", async () => {
   const { db, call } = setup();
-  const { data: { id } } = await call("player", "POST", { body: { action: "upload", image, mediaType: "image/jpeg" } });
+  const { data: { id } } = await call("admin2", "POST", { body: { action: "upload", image, mediaType: "image/jpeg" } });
 
   assert.equal((await call("player", "GET")).status, 403);
   assert.deepEqual((await call("admin", "GET")).data, { photos: [{ id, nimi: "Ukkola Jorma", aika: 1000 }] });
@@ -86,9 +87,9 @@ test("photos: tunnistus, vierailija, viallinen kuva ja odottavien kuvien raja", 
   assert.equal((await call(null, "POST", { body: upload })).status, 401);
   assert.equal((await call("bad", "POST", { body: upload })).status, 401);
   assert.equal((await call("visitor", "POST", { body: upload })).status, 403);
-  assert.equal((await call("player", "POST", { body: { ...upload, mediaType: "text/html" } })).status, 400);
+  assert.equal((await call("admin2", "POST", { body: { ...upload, mediaType: "text/html" } })).status, 400);
   assert.equal((await call("admin", "GET", { query: { id: "a/b" } })).status, 400);
-  for (let i = 0; i < 20; i++) assert.equal((await call("player", "POST", { body: upload })).status, 200);
-  assert.equal((await call("player", "POST", { body: upload })).status, 429);
+  for (let i = 0; i < 20; i++) assert.equal((await call("admin2", "POST", { body: upload })).status, 200);
+  assert.equal((await call("admin2", "POST", { body: upload })).status, 429);
   assert.equal(Object.keys(db.state.Photos).length, 20);
 });
