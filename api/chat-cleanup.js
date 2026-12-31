@@ -1,16 +1,18 @@
 // Vercel Serverless Function: chat-cleanup (Vercel Cron, ks. vercel.json)
 // Poistaa edellisten kuukausien ryhmächatit: chat alkaa joka kuukausi tyhjästä.
+// Nykyinen kuukausi on kilpailukuukausi (ryhmiin tallennettu), muuten kalenterikuukausi.
 // Jos CRON_SECRET on asetettu, Vercel lähettää sen Authorization-otsakkeessa.
 import { bearerToken, send } from "../lib/http.js";
-import { monthKey, oldMonths } from "../lib/chat-logic.js";
+import { competitionMonth, oldMonths } from "../lib/chat-logic.js";
 
 export async function cleanup({ db, now = new Date() }) {
   const chats = (await db.ref("Chats").get()).val() || {};
-  const removed = oldMonths(Object.keys(chats), monthKey(now));
+  const current = competitionMonth((await db.ref("Players").get()).val(), now);
+  const removed = oldMonths(Object.keys(chats), current);
   if (removed.length) {
     await db.ref("Chats").update(Object.fromEntries(removed.map(k => [k, null])));
   }
-  return { current: monthKey(now), removed };
+  return { current, removed };
 }
 
 export default async function handler(req, res) {

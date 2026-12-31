@@ -3,7 +3,7 @@
 // kuukaudet poistetaan (Vercel Cron /api/chat-cleanup, varalla ylläpitäjän selain).
 // Lukemaan ja kirjoittamaan pääsevät vain ryhmän pelaajat (tietokannan säännöt).
 import { ref, query, limitToLast, onValue, push, remove, set, get, update, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js';
-import { monthKey, oldMonths, groupLabel, MAX_MESSAGE_LENGTH, MESSAGES_SHOWN } from './lib/chat-logic.js';
+import { competitionMonth, oldMonths, groupLabel, MAX_MESSAGE_LENGTH, MESSAGES_SHOWN } from './lib/chat-logic.js';
 import { t, paikallinen } from './kieli.js';
 
 let ctx = null;                  // { db, auth, user: () => currentUserData, isAdmin: () => bool }
@@ -15,8 +15,10 @@ let openGroup = null;
 let stopOpen = null;
 
 const el = id => document.getElementById(id);
-const chatPath = group => `Chats/${monthKey()}/${group}`;
-const seenKey = group => `chatSeen:${monthKey()}:${group}`;
+// Chat kuuluu kilpailukuukauteen: kuun lopussa jo seuraavalle kuulle tehdyt ryhmät aloittavat tyhjästä
+const month = () => competitionMonth(groups);
+const chatPath = group => `Chats/${month()}/${group}`;
+const seenKey = group => `chatSeen:${month()}:${group}`;
 
 function readSeen(group) {
   try { return Number(localStorage.getItem(seenKey(group))) || 0; } catch { return 0; }
@@ -72,7 +74,7 @@ export function initChat(context) {
 async function removeOldMonths() {
   try {
     const snap = await get(ref(ctx.db, "Chats"));
-    const old = oldMonths(Object.keys(snap.val() || {}), monthKey());
+    const old = oldMonths(Object.keys(snap.val() || {}), month());
     if (old.length) await update(ref(ctx.db, "Chats"), Object.fromEntries(old.map(k => [k, null])));
   } catch (e) {
     console.warn("Old chat cleanup failed:", e);
@@ -284,7 +286,7 @@ async function notifyGroup(group, messageId) {
     const res = await fetch("/api/chat-notify", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ kuukausi: monthKey(), ryhma: group, viesti: messageId })
+      body: JSON.stringify({ kuukausi: month(), ryhma: group, viesti: messageId })
     });
     if (!res.ok) console.warn("Chat notification failed:", res.status, await res.text());
   } catch (e) {
