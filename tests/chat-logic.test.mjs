@@ -42,3 +42,15 @@ test("ilmoituksen sisältö", () => {
   assert.equal(p.tag, "chat-Ryhmä 2");
   assert.equal(groupLabel("Ryhmä 1"), "Group 1");
 });
+
+test("kilpailukuukausi: ryhmiin tallennettu kuukausi, muuten kalenterikuukausi", async () => {
+  const { competitionMonth, nextMonthKey, monthLabel } = await import("../lib/chat-logic.js");
+  const now = new Date("2026-12-30T12:00:00Z");
+  assert.equal(competitionMonth({ "Ryhmä A": { kuukausi: "2027-01" }, "Ryhmä B": { kuukausi: "2027-01" } }, now), "2027-01");
+  assert.equal(competitionMonth({ "Ryhmä A": { pelaaja1: {} } }, now), "2026-12");
+  assert.equal(competitionMonth(null, now), "2026-12");
+  assert.equal(nextMonthKey("2026-12"), "2027-01");
+  assert.equal(nextMonthKey("2027-01"), "2027-02");
+  assert.equal(monthLabel("2027-01"), "January 2027");
+});
+

@@ -3,6 +3,7 @@ import { getDatabase, ref, get, set, update, connectDatabaseEmulator } from 'htt
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signInAnonymously, onAuthStateChanged, signOut, sendPasswordResetEmail, connectAuthEmulator } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js';
 import { initChat, chatButton, setGroups, openChatFromUrl, chatBeforeLogout, proposeMatch } from './chat.js';
 import { ratingChange, formatChange } from './lib/rating.js';
+import { competitionMonth, nextMonthKey, monthLabel } from './lib/chat-logic.js';
 import { sheetOrder, groupLetter, compareSheetResults, resultUpdates } from './lib/tulokset-kuvasta.js';
 
 const firebaseConfig = {
@@ -939,7 +940,7 @@ window.downloadGroupSheetsPdf = async function(btn) {
         pdf.link((l.left - r.left) * mm, (l.top - r.top) * mm, l.width * mm, l.height * mm, { url: link.href });
       }
     }
-    pdf.save(PDF_FILENAME());
+    pdf.save(PDF_FILENAME(data));
   } catch (e) {
     alert("Could not create the PDF: " + e.message);
   } finally {
@@ -1336,9 +1337,10 @@ window.deletePlayer = async function(groupKey, playerId) {
   // Tämä funktio on nyt tyhjä, koska poistot tehdään muokkaustilassa
 };
 
-// Siirtyjien määrän valinta alasvetovalikosta (oletus 1).
-// Palauttaa valitun luvun, tai null jos käyttäjä peruu.
-function chooseMoveCount() {
+// Siirtyjien määrän valinta alasvetovalikosta (oletus 1) ja kuukauden vaihto (oletus: vaihdetaan).
+// Palauttaa { moveCount, month }, tai null jos käyttäjä peruu.
+function chooseMoveCount(currentMonth) {
+  const newMonth = nextMonthKey(currentMonth);
   return new Promise((resolve) => {
     const overlay = document.createElement("div");
     overlay.id = "move-count-dialog";
@@ -1353,6 +1355,11 @@ function chooseMoveCount() {
           <option value="2">2</option>
           <option value="3">3</option>
         </select>
+        <label style="display:flex; gap:8px; align-items:flex-start; margin-bottom:4px; font-weight:bold;">
+          <input type="checkbox" id="move-count-month" checked style="margin-top:3px;">
+          <span>Start a new month: ${monthLabel(newMonth)}</span>
+        </label>
+        <p style="font-size:0.9em; color:#7f8c8d; margin:0 0 12px 26px;">Unchecked, the groups stay in ${monthLabel(currentMonth)}.</p>
         <p style="font-size:0.9em; color:#7f8c8d;">This fetches the latest ratings and lets you edit the groups before saving.</p>
         <div style="display:flex; gap:10px; justify-content:flex-end;">
           <button type="button" id="move-count-cancel" style="background:#95a5a6;">Cancel</button>
@@ -1362,16 +1369,24 @@ function chooseMoveCount() {
     document.body.appendChild(overlay);
 
     const close = (value) => { overlay.remove(); resolve(value); };
-    overlay.querySelector("#move-count-ok").onclick = () =>
-      close(parseInt(overlay.querySelector("#move-count-select").value));
+    overlay.querySelector("#move-count-ok").onclick = () => close({
+      moveCount: parseInt(overlay.querySelector("#move-count-select").value),
+      month: overlay.querySelector("#move-count-month").checked ? newMonth : currentMonth,
+    });
     overlay.querySelector("#move-count-cancel").onclick = () => close(null);
   });
 }
 
 // RYHMIEN GENERONTILOGIIKKA (PARANNETTU + MANUAALINEN MUOKKAUS)
+// Uusille ryhmille tallennettava kilpailukuukausi (valitaan ryhmien luonnin alussa)
+let newGroupsMonth = null;
+
 window.updateGroups = async function () {
-  const moveCount = await chooseMoveCount();
-  if (moveCount === null) return;
+  const currentMonth = competitionMonth((await get(ref(db, "Players"))).val());
+  const choice = await chooseMoveCount(currentMonth);
+  if (choice === null) return;
+  const { moveCount } = choice;
+  newGroupsMonth = choice.month;
 
   try {
     // 1. Hae uusimmat ratingit
@@ -1512,6 +1527,7 @@ window.saveFinalGroups = async function() {
 
       newGroupsData[groupKey] = {
         ...players,
+        kuukausi: newGroupsMonth || competitionMonth(null),
         ottelut: generateNewMatches(playerItems.length)
       };
     });

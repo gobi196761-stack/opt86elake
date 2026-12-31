@@ -103,3 +103,14 @@ test("siivous poistaa edelliset kuukaudet", async () => {
   assert.deepEqual(r, { current: "2026-11", removed: ["2026-09", "2026-10"] });
   assert.deepEqual(db.root.Chats, {});
 });
+
+test("siivous käyttää kilpailukuukautta: kuun lopussa tehdyt uudet ryhmät aloittavat uuden kuun", async () => {
+  const db = fakeDb({
+    Players: { "Ryhmä 1": { kuukausi: "2027-01" } },
+    Chats: { "2026-12": { "Ryhmä 1": { x: 1 } }, "2027-01": { "Ryhmä 1": { y: 1 } } },
+  });
+  const r = await cleanup({ db, now: new Date("2026-12-30T22:30:00Z") });
+  assert.deepEqual(r, { current: "2027-01", removed: ["2026-12"] });
+  assert.deepEqual(Object.keys(db.root.Chats), ["2027-01"]);
+});
+
